@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import importlib.util
+import sys
+import types
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
+import pytest
 from forge_msgs import (
     GripperCommandFeedback,
     GripperCommandGoal,
@@ -439,9 +444,228 @@ def test_runner_routes_gateway_cancel_and_result_lookup(
 
 
 def test_runner_error_stops_the_node(piper_dual_config: EffectorPolicyConfig) -> None:
-    runner, _ = make_runner(piper_dual_config)
+    runner, node = make_runner(piper_dual_config)
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "right_gripper", "opening_m": 0.04},
+        invocation_id="right",
+    )
+    _, goal_id = goal_output(node, "gripper_goal/right")
 
     assert runner.process_event({"type": "ERROR", "error": "boom"}) == 1
+
+    cancel_calls = [call for call in node.sent if call[0] == "gripper_cancel/right"]
+    assert len(cancel_calls) == 1
+    assert cancel_calls[0][2]["metadata"] == {"goal_id": goal_id}
+    assert envelope(node.sent[-1][1]).message_type == "endpoint.unregister"
+    with pytest.raises(RuntimeError, match="Runner is closed"):
+        runner._async.get_loop()
+
+
+def test_runner_eof_runs_shutdown_and_closes_async(
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    runner, node = make_runner(piper_dual_config)
+    request = make_invoke_request_envelope(
+        ToolRequest({"effector_id": "right_gripper", "opening_m": 0.04}),
+        context_for(runner, "set_opening", "eof-right"),
+        request_id="invoke-eof-right",
+        endpoint_instance_id=runner.endpoint_instance_id,
+    )
+
+    exit_code = runner.run(
+        [
+            {
+                "type": "INPUT",
+                "id": "tool_in",
+                "value": tool_envelope_to_message(request).to_arrow(),
+            }
+        ]
+    )
+
+    assert exit_code == 0
+    _, goal_id = goal_output(node, "gripper_goal/right")
+    cancel_calls = [call for call in node.sent if call[0] == "gripper_cancel/right"]
+    assert len(cancel_calls) == 1
+    assert cancel_calls[0][2]["metadata"] == {"goal_id": goal_id}
+    assert envelope(node.sent[-1][1]).message_type == "endpoint.unregister"
+    with pytest.raises(RuntimeError, match="Runner is closed"):
+        runner._async.get_loop()
+
+
+def test_runner_shutdown_suppresses_unregister_error_and_closes_async(
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    class FailingUnregisterNode(Node):
+        def send_output(self, output_id: str, value: object, **kwargs: Any) -> None:
+            if output_id == "tool_out" and envelope(value).message_type == "endpoint.unregister":
+                raise OSError("dora output closed during unregister")
+            super().send_output(output_id, value, **kwargs)
+
+    node = FailingUnregisterNode()
+    runner, _ = make_runner(piper_dual_config, node=node)
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "right_gripper", "opening_m": 0.04},
+        invocation_id="right",
+    )
+
+    assert runner.process_event({"type": "STOP"}) == 0
+    assert any(call[0] == "gripper_cancel/right" for call in node.sent)
+    with pytest.raises(RuntimeError, match="Runner is closed"):
+        runner._async.get_loop()
+
+
+def test_runner_handles_none_goal_id_and_goal_status_metadata(
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    runner, node = make_runner(piper_dual_config)
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "right_gripper", "opening_m": 0.04},
+        invocation_id="right",
+    )
+    _, goal_id = goal_output(node, "gripper_goal/right")
+
+    feedback = GripperCommandFeedback(
+        elapsed_ns=10,
+        position=0.02,
+        velocity=None,
+        effort=None,
+        stalled=False,
+        reached_goal=False,
+    )
+    runner.process_event(
+        {
+            "type": "INPUT",
+            "id": "gripper_feedback/right",
+            "value": feedback.to_arrow(),
+            "metadata": {"parameters": {"goal_id": None}},
+        }
+    )
+    result = GripperCommandResult(
+        error_code="SUCCESS",
+        message="done",
+        elapsed_ns=20,
+        position=0.04,
+        velocity=0.0,
+        effort=1.0,
+        stalled=False,
+        reached_goal=True,
+    )
+    runner.process_event(
+        {
+            "type": "INPUT",
+            "id": "gripper_result/right",
+            "value": result.to_arrow(),
+            "metadata": {"goal_id": None, "goal_status": "succeeded"},
+        }
+    )
+    assert events(node) == []
+    assert runner.endpoint.is_active("right_gripper") is True
+
+    runner.process_event(
+        {
+            "type": "INPUT",
+            "id": "gripper_result/right",
+            "value": result.to_arrow(),
+            "metadata": {"goal_id": goal_id, "goal_status": None},
+        }
+    )
+    assert runner.endpoint.is_active("right_gripper") is False
+    dispatch(
+        runner,
+        make_result_request_envelope(
+            context_for(runner, "set_opening", "right"),
+            request_id="result-none-status",
+            endpoint_instance_id=runner.endpoint_instance_id,
+        ),
+    )
+    lookup = result_response_from_payload(
+        envelope_for(node, "result-none-status", "tool.result.response").payload
+    )
+    assert lookup.status == "available"
+    assert lookup.result is not None
+    assert lookup.result.outputs["terminal_status"] == ""
+    assert lookup.result.status == "failed"
+
+
+def test_inline_endpoint_lease_fallback_when_manager_absent(
+    monkeypatch: pytest.MonkeyPatch,
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    import forge_tool as real_forge_tool
+
+    from effector_action_policy_node.endpoint import build_descriptor
+
+    shim = types.ModuleType("forge_tool")
+    for attr in (
+        "ToolEndpointDescriptor",
+        "ToolEnvelope",
+        "make_registration_envelope",
+        "make_unregister_envelope",
+    ):
+        setattr(shim, attr, getattr(real_forge_tool, attr))
+    monkeypatch.setitem(sys.modules, "forge_tool", shim)
+
+    module_path = (
+        Path(__file__).resolve().parent.parent
+        / "src"
+        / "effector_action_policy_node"
+        / "endpoint_lease.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "_fallback_endpoint_lease_test", module_path
+    )
+    assert spec is not None and spec.loader is not None
+    fallback_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fallback_mod)
+
+    FallbackLease = fallback_mod.EndpointLeaseManager
+    assert FallbackLease.__module__ == "_fallback_endpoint_lease_test"
+
+    descriptor = build_descriptor(piper_dual_config)
+    ready = {"ok": False}
+    lease = FallbackLease(
+        descriptor,
+        "fallback-instance",
+        readiness_probes=[lambda: ready["ok"]],
+        response_timeout_s=1.0,
+    )
+    assert lease.poll(0.0) is None
+    assert lease.is_ready is False
+
+    ready["ok"] = True
+    reg = lease.poll(1.0)
+    assert reg is not None
+    assert reg.message_type == "endpoint.register"
+    assert lease.is_ready is True
+    assert lease.poll(1.5) is None
+
+    accepted = real_forge_tool.ToolEnvelope(
+        protocol=reg.protocol,
+        message_type="endpoint.registry.response",
+        request_id=reg.request_id,
+        endpoint_id=reg.endpoint_id,
+        endpoint_instance_id=reg.endpoint_instance_id,
+        payload={"status": "accepted", "lease_ttl_ms": 3000},
+    )
+    assert lease.acknowledge(accepted, 1.5) is True
+    assert lease.is_registered is True
+    assert lease.poll(2.0) is None
+    renew = lease.poll(2.6)
+    assert renew is not None
+    assert renew.message_type == "endpoint.register"
+
+    unregister = lease.stop()
+    assert unregister is not None
+    assert unregister.message_type == "endpoint.unregister"
+    assert lease.is_registered is False
+    assert lease.stop() is None
+    assert lease.poll(10.0) is None
 
 
 def test_runner_keeps_legacy_unsuffixed_ports(

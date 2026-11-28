@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 import uuid
@@ -80,6 +81,7 @@ class EffectorActionPolicyRunner:
         self.endpoint_instance_id = endpoint_instance_id or str(uuid.uuid4())
         self.clock = clock
         self._async = asyncio.Runner()
+        self._closed = False
         self.measured = MeasuredOpeningCache()
         self.descriptor = build_descriptor(config)
         self.endpoint = endpoint or EffectorActionEndpoint(
@@ -156,7 +158,8 @@ class EffectorActionPolicyRunner:
             self.node.send_output(TOOL_OUTPUT, batch)
 
     def _handle_feedback(self, effector_id: str, event: dict[str, Any]) -> None:
-        goal_id = str(_parameters(event).get("goal_id", ""))
+        raw_goal_id = _parameters(event).get("goal_id")
+        goal_id = str(raw_goal_id) if raw_goal_id is not None else ""
         if not goal_id:
             logger.warning("ignored %s feedback without goal_id", effector_id)
             return
@@ -173,7 +176,8 @@ class EffectorActionPolicyRunner:
 
     def _handle_result(self, effector_id: str, event: dict[str, Any]) -> None:
         parameters = _parameters(event)
-        goal_id = str(parameters.get("goal_id", ""))
+        raw_goal_id = parameters.get("goal_id")
+        goal_id = str(raw_goal_id) if raw_goal_id is not None else ""
         if not goal_id:
             logger.warning("ignored %s result without goal_id", effector_id)
             return
@@ -185,36 +189,47 @@ class EffectorActionPolicyRunner:
                 effector_id,
             )
             return
-        goal_status = str(parameters.get("goal_status", ""))
+        raw_status = parameters.get("goal_status")
+        goal_status = str(raw_status) if raw_status is not None else ""
         result = GripperCommandResult.from_arrow(event["value"])
         self._async.run(self.endpoint.handle_result(goal_id, result, goal_status))
 
+    def _shutdown(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        outcome = self.endpoint.begin_shutdown()
+        if outcome.ambiguous:
+            logger.warning(
+                "effector endpoint shutdown is ambiguous for goals=%s: "
+                "cancellation admission is not terminal confirmation",
+                list(outcome.active_goal_ids),
+            )
+        unregister = self.lease.stop()
+        if unregister is not None:
+            with contextlib.suppress(Exception):
+                self._send_envelope(unregister)
+        self._async.close()
+
     def run(self, events: Iterable[dict[str, Any]]) -> int:
-        self._drive_lease()
-        for event in events:
-            result = self.process_event(event)
-            if result is not None:
-                return result
-        return 0
+        try:
+            self._drive_lease()
+            for event in events:
+                result = self.process_event(event)
+                if result is not None:
+                    return result
+            return 0
+        finally:
+            self._shutdown()
 
     def process_event(self, event: dict[str, Any]) -> int | None:
         event_type = event.get("type")
         if event_type == "STOP":
-            outcome = self.endpoint.begin_shutdown()
-            if outcome.ambiguous:
-                logger.warning(
-                    "effector endpoint shutdown is ambiguous for goals=%s: "
-                    "cancellation admission is not terminal confirmation",
-                    list(outcome.active_goal_ids),
-                )
-            unregister = self.lease.stop()
-            if unregister is not None:
-                self._send_envelope(unregister)
-            self._async.close()
+            self._shutdown()
             return 0
         if event_type == "ERROR":
             logger.error("Dora node error: %s", event.get("error", "unknown"))
-            self._async.close()
+            self._shutdown()
             return 1
         if event_type != "INPUT":
             return None

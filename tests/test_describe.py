@@ -129,6 +129,20 @@ def test_describe_filters_one_effector(heterogeneous_config: EffectorPolicyConfi
     assert result.outputs["effectors"]["zerith_gripper"]["max_opening_m"] == 0.08
 
 
+def test_describe_treats_none_effector_id_same_as_omitted(
+    heterogeneous_config: EffectorPolicyConfig,
+) -> None:
+    query = EffectorDescribeQuery(heterogeneous_config)
+    omitted = describe(query, {})
+    explicit_none = describe(query, {"effector_id": None})
+
+    assert explicit_none == omitted
+    assert list(explicit_none.outputs["effectors"]) == [
+        "piper_gripper",
+        "zerith_gripper",
+    ]
+
+
 def test_describe_dexterous_hand_capabilities(dexterous_config: EffectorPolicyConfig) -> None:
     outputs = describe(EffectorDescribeQuery(dexterous_config)).outputs["effectors"]
 
@@ -158,9 +172,10 @@ def test_describe_rejects_unknown_and_malformed_arguments(
         "right_gripper",
     ]
 
-    with pytest.raises(ToolEndpointError) as malformed:
-        describe(query, {"effector_id": 5})
-    assert malformed.value.error.code == "EFFECTOR_INVALID_ARGUMENT"
+    for bad_id in (5, "", "   ", True):
+        with pytest.raises(ToolEndpointError) as malformed:
+            describe(query, {"effector_id": bad_id})
+        assert malformed.value.error.code == "EFFECTOR_INVALID_ARGUMENT"
 
     with pytest.raises(ToolEndpointError) as unexpected:
         describe(query, {"all": True})

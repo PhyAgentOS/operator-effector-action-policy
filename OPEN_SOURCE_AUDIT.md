@@ -1,78 +1,78 @@
 # Open-source release audit
 
-Audit date: 2026-08-21
+Repository: `PhyAgentOS/operator-effector-action-policy`
+Package: `effector-action-policy-node` `2.0.0`
 
 ## Decision
 
-The audited release is suitable for publication. Project-owned code,
-configuration, static resources, and documentation use Apache-2.0. The vendored
-Forge Tool protocol and ToolMessage carrier retain their Apache-2.0 provenance
-as documented in `THIRD_PARTY_NOTICES.md`; all other runtime dependencies
-resolve from public package indexes.
+The audited release is suitable for open-source publication. Project-owned
+code, configuration examples, build scripts, tests, and documentation are
+licensed under Apache-2.0. Zero third-party source code is vendored into this
+repository; all runtime dependencies resolve from official package
+distributions.
 
 ## Completed checks
 
-- Public dependency resolution succeeds with `uv sync --frozen --all-groups`.
-- The former local path overrides were replaced with the public
-  `forge-msgs==1.0.1` from PyPI.
-- The unpublished `forge-tool==0.1.0` protocol source and its required
-  ToolMessage Arrow carrier are vendored under `src/forge_tool`, replacing the
-  former local path dependency.
-- Python is pinned to 3.12 via `.python-version`, matching the CI and release
+- Dependency resolution succeeds with `uv sync --frozen --all-groups` against
+  Forge 2.x and Dora `1.0.1` (`dora-rs>=1.0.1,<2`, `forge-msgs>=2.1.0,<3`,
+  `forge-tool[dora]>=2.0.0,<3`, `pyarrow>=15`, `pyyaml>=6.0`).
+- Python is pinned to `3.12` via `.python-version`, matching the CI and release
   build environments.
-- All 11 tests pass on Python 3.12 without physical hardware.
-- `ruff check` passes on the publishable tree (vendored code excluded).
-- The `gripper-action-policy` CLI reports help correctly without extra
+- All unit tests pass on Python 3.12 without physical hardware.
+- `ruff check .` passes cleanly across the entire repository.
+- The `effector-action-policy --help` CLI reports usage without extra
   environment setup.
-- `pip-audit` reports no known vulnerabilities in locked runtime dependencies.
-- `detect-secrets` reports zero findings in the git-tracked source tree.
-- A `detect-secrets` scan across all historical Git blobs reports zero
-  findings.
-- Private repository URLs and machine-specific paths are absent from the
-  current publishable tree (an absolute machine-local path in README.md was removed).
-- No file approaches GitHub's 100 MiB hard limit; the largest tracked file
-  (`uv.lock`) is under 120 KiB.
-- The PyInstaller standalone build with the vendored protocol is verified in
-  the Ubuntu 20.04 release workflow.
-- GitHub Actions, Dependabot, issue, pull-request, contribution, and security
-  policy files are included.
+- Root `config.example.yaml` documents every configuration field and is covered
+  by automated configuration validation tests.
+- `detect-secrets` and public-tree grep checks report zero credentials, private
+  hostnames, or machine-specific paths in the publishable source tree.
+- No file approaches GitHub's 100 MiB limit; `uv.lock` is lightweight text.
+- Deterministic Ubuntu 20.04 standalone binary packaging with PyInstaller is
+  defined in `.github/workflows/build-ubuntu20.yml`.
+- GitHub Actions CI, issue templates, pull-request template, contribution
+  guide, license notices, and security policy are included.
 
 ## License findings
 
-- Project-owned Python, configuration, static resources, tests, and
+- Project-owned Python source, configuration examples, scripts, tests, and
   documentation: Apache-2.0.
-- Vendored `forge-tool` and ToolMessage carrier snapshot: Apache-2.0.
-- Runtime dependencies are not otherwise vendored and retain the licenses
-  declared by their distributions:
+- Zero vendored third-party components.
+- Direct runtime dependencies retain the licenses declared by their
+  distributions:
   - `dora-rs`: MIT
   - `forge-msgs`: Apache-2.0
-  - `numpy`: BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
+  - `forge-tool`: Apache-2.0
   - `pyarrow`: Apache-2.0
+  - `PyYAML`: MIT
 - PyInstaller is a build-only dependency under GPL-2.0-or-later with its
-  special exception.
+  special exception for bundled application code.
 
-See `THIRD_PARTY_NOTICES.md` for provenance and binary-distribution cautions.
+See `THIRD_PARTY_NOTICES.md` for dependency and binary-distribution notices.
 
 ## Known limitations
 
-- This node is an Action provider: it commands a gripper through a downstream
-  controller. Mechanical bounds enforcement lives in the Gateway schema and
-  the controller, not here.
-- Shutdown cancels active goals, but cancel acceptance does not guarantee a
-  controller terminal state; active-goal shutdown must be treated as
-  ambiguous. An operator-accessible emergency stop is required near the robot.
-- CI and this audit do not command physical hardware.
-- The vendored protocol snapshot should be replaced with a public package after
-  an equivalent compatible `forge-tool` release becomes available.
-- PyInstaller binary releases bundle NumPy and PyArrow native libraries and
-  require a separate artifact-level license and security review.
-- The private vulnerability reporting URL in `.github/ISSUE_TEMPLATE/config.yml`
-  targets the public `Forgelab-Robotics/operator-gripper-action-policy`
-  repository.
+- This node is a Tool/Action policy router (`effector.controller`): it enforces
+  per-effector `min_opening_m`, `max_opening_m`, and `max_effort_n` declared in
+  configuration and routes validated `GripperCommandGoal` messages to
+  downstream controllers, which own servo execution and hardware stall control.
+- Shutdown requests cancellation for active goals before unregistering the
+  endpoint lease, but cancellation admission does not guarantee a
+  controller-confirmed terminal state; active-goal shutdown is explicitly
+  reported as ambiguous (`OUTCOME_UNKNOWN`). An operator-accessible emergency
+  stop is required near physical robots.
+- Dexterous-hand `set_posture` and `set_joints` operation slots validate their
+  typed arguments and return `EFFECTOR_UNSUPPORTED_OPERATION` until a hand
+  driver transport is connected.
+- CI and unit tests use fake Dora nodes and do not command physical hardware.
+- PyInstaller binary releases bundle runtime and transitive native libraries
+  and require artifact-level license and security review prior to binary
+  distribution.
+- Private vulnerability reporting in `.github/ISSUE_TEMPLATE/config.yml`
+  targets `https://github.com/PhyAgentOS/operator-effector-action-policy/security/advisories/new`.
 - This audit is an engineering review, not legal advice, penetration testing,
   or safety certification.
 
 ## Publication model
 
-This repository begins its public history at the audited open-source tree.
-No private development history is published.
+This repository begins its public history as a Forge 2.x native release at
+version `2.0.0`.

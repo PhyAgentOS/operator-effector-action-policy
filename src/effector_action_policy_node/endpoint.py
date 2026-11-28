@@ -277,10 +277,11 @@ class EffectorDescribeQuery:
                 f"describe accepts at most effector_id: unexpected={unexpected}",
                 details={"unexpected": unexpected},
             )
-        if "effector_id" in arguments:
+        requested_id = arguments.get("effector_id")
+        if requested_id is not None:
             selected = (
                 _require_effector(
-                    self._config, arguments["effector_id"], "EFFECTOR_INVALID_ARGUMENT"
+                    self._config, requested_id, "EFFECTOR_INVALID_ARGUMENT"
                 ),
             )
         else:
@@ -745,7 +746,7 @@ class EffectorActionEndpoint:
 class ReservedDexterousOperation:
     """Reserved Action slot for one dexterous-hand operation.
 
-    M1 exposes ``set_posture`` / ``set_joints`` so that a Tool schema can bind them
+    Exposes ``set_posture`` / ``set_joints`` so that a Tool schema can bind them
     before any hand hardware exists. Arguments are validated with the same strictness as
     ``set_opening`` and every admitted call is then rejected with
     ``EFFECTOR_UNSUPPORTED_OPERATION``: no hand transport, and therefore no admission,

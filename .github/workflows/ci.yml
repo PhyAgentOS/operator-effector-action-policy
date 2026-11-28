@@ -25,7 +25,7 @@ jobs:
       - name: Verify CLI
         run: uv run effector-action-policy --help
       - name: Import Forge packages
-        run: PYTHONPATH=src uv run python -c "import forge_msgs, forge_tool, effector_action_policy_node"
+        run: uv run python -c "import forge_msgs, forge_tool, effector_action_policy_node"
       - name: Lint
         run: uv run ruff check .
       - name: License and public-tree checks

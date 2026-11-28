@@ -33,7 +33,7 @@ def _dexterous_hand(route_key: str, joint_name: str) -> dict[str, Any]:
 
 @pytest.fixture
 def piper_dual_mapping() -> dict[str, Any]:
-    """Two identical Piper jaws, the ``docs/dataflow.piper_dual.yaml`` layout."""
+    """Two identical Piper jaws, matching the ``config.example.yaml`` layout."""
     return {
         "endpoint_id": "effector.controller",
         "effectors": {

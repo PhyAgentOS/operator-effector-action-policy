@@ -28,7 +28,7 @@ _EFFECTOR_REQUIRED_FIELDS = frozenset(("kind", "route_key"))
 _EFFECTOR_OPTIONAL_FIELDS = frozenset(
     ("joint_name", "min_opening_m", "max_opening_m", "max_effort_n")
 )
-_ROUTE_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+_ROUTE_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]*\Z")
 
 
 def _finite_float(value: Any, name: str) -> float:
@@ -74,7 +74,7 @@ class EffectorSpec:
             )
         if not isinstance(self.route_key, str):
             raise ValueError(f"effector {self.effector_id!r} route_key must be a string")
-        if self.route_key and not _ROUTE_KEY_PATTERN.match(self.route_key):
+        if self.route_key and not _ROUTE_KEY_PATTERN.fullmatch(self.route_key):
             raise ValueError(
                 f"effector {self.effector_id!r} route_key must match [a-z][a-z0-9_]* "
                 "or be empty"

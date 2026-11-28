@@ -10,14 +10,14 @@ body:
     id: version
     attributes:
       label: Version
-      placeholder: gripper-action-policy-node 0.1.0
+      placeholder: effector-action-policy-node 2.0.0
     validations:
       required: true
   - type: input
     id: node
     attributes:
       label: Node
-      description: relative_pose_policy
+      description: effector_action_policy
     validations:
       required: true
   - type: textarea

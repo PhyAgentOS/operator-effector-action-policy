@@ -234,6 +234,17 @@ def test_sole_parallel_jaw_defaults_the_effector_id(
     assert harness.goals[0][0] == "gripper"
     assert harness.goals[0][2].position == 0.03
 
+    asyncio.run(
+        harness.endpoint.handle_result(
+            accepted.details["goal_id"], result(position=0.03), "succeeded"
+        )
+    )
+    accepted_none = harness.start(
+        {"effector_id": None, "opening_m": 0.04}, invocation_id="explicit-none"
+    )
+    assert accepted_none.details["effector_id"] == "gripper"
+    assert harness.goals[1][2].position == 0.04
+
 
 def test_idempotent_retry_and_conflicting_reuse(
     piper_dual_config: EffectorPolicyConfig,
@@ -261,6 +272,7 @@ def test_idempotent_retry_and_conflicting_reuse(
     [
         ({"effector_id": "ghost", "opening_m": 0.04}, "EFFECTOR_UNKNOWN_ID", False),
         ({"opening_m": 0.04}, "EFFECTOR_INVALID_GOAL", False),
+        ({"effector_id": None, "opening_m": 0.04}, "EFFECTOR_INVALID_GOAL", False),
         ({"effector_id": "right_gripper"}, "EFFECTOR_INVALID_GOAL", False),
         (
             {"effector_id": "right_gripper", "opening_m": 0.04, "unexpected": 1},

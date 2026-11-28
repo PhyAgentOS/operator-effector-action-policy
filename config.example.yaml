@@ -1,0 +1,62 @@
+# Example configuration for effector-action-policy-node (v2.0.0).
+# Start with: effector-action-policy --config config.example.yaml
+
+# Optional Forge ToolEndpoint identifier registered on tool_out.
+# Defaults to "effector.controller" when omitted.
+endpoint_id: effector.controller
+
+# Required non-empty mapping from caller-facing effector_id to effector specification.
+effectors:
+  right_gripper:
+    # Required effector kind: "parallel_jaw" | "dexterous_hand".
+    kind: parallel_jaw
+
+    # Required Dora port suffix string.
+    # - Non-empty value (matching ^[a-z][a-z0-9_]*$) routes to:
+    #   gripper_goal/<route_key>, gripper_cancel/<route_key>,
+    #   gripper_feedback/<route_key>, gripper_result/<route_key>.
+    # - Empty string ("") keeps un-suffixed ports for single-effector layouts.
+    # Must be unique across all configured effectors.
+    route_key: right
+
+    # Optional joint name in the incoming joint_state message used only to
+    # populate advisory describe.measured_opening_m (null when omitted/unobserved).
+    # Must be unique across all configured effectors when set.
+    joint_name: right_gripper
+
+    # Required for "parallel_jaw" (optional for "dexterous_hand"):
+    # minimum commanded jaw opening in metres (finite number, <= max_opening_m).
+    min_opening_m: 0.0
+
+    # Required for "parallel_jaw" (optional for "dexterous_hand"):
+    # maximum commanded jaw opening in metres (finite number, >= min_opening_m).
+    max_opening_m: 0.105
+
+    # Required for "parallel_jaw" (optional for "dexterous_hand"):
+    # maximum allowed jaw effort in Newtons (finite positive number, > 0.0).
+    max_effort_n: 20.0
+
+  left_gripper:
+    kind: parallel_jaw
+    route_key: left
+    joint_name: left_gripper
+    min_opening_m: 0.0
+    max_opening_m: 0.105
+    max_effort_n: 20.0
+
+  # --- Optional example: single-effector deployment with un-suffixed Dora ports ---
+  # Note: only one effector in an inventory may use route_key: "".
+  # gripper:
+  #   kind: parallel_jaw
+  #   route_key: ""
+  #   joint_name: gripper
+  #   min_opening_m: 0.0
+  #   max_opening_m: 0.08
+  #   max_effort_n: 10.0
+
+  # --- Optional example: dexterous hand (exposes reserved set_posture / set_joints slots) ---
+  # Opening and effort bounds are optional for dexterous_hand effectors.
+  # right_hand:
+  #   kind: dexterous_hand
+  #   route_key: hand
+  #   joint_name: right_hand_thumb

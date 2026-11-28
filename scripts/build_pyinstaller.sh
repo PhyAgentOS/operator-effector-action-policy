@@ -22,6 +22,7 @@ mkdir -p "${DIST_DIR}" "${WORK_DIR}"
 
 uv venv --python 3.12 --clear "${BUILD_ENV}"
 UV_PROJECT_ENVIRONMENT="${BUILD_ENV}" uv sync \
+  --frozen \
   --no-dev \
   --group build
 
@@ -34,7 +35,7 @@ PYINSTALLER_CONFIG_DIR="${WORK_DIR}/config" \
   "${SPEC_FILE}"
 
 if [[ ! -x "${BINARY}" ]]; then
-  echo "ERROR: 未生成可执行文件：${BINARY}" >&2
+  echo "ERROR: executable was not generated: ${BINARY}" >&2
   exit 1
 fi
 

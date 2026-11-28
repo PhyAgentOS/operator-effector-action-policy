@@ -239,9 +239,23 @@ def test_route_keys_must_be_port_safe_strings(
     with pytest.raises(ValueError, match="route_key must match"):
         config_from_mapping(single_effector_mapping)
 
+    single_effector_mapping["effectors"]["gripper"]["route_key"] = "right\n"
+    with pytest.raises(ValueError, match="route_key must match"):
+        config_from_mapping(single_effector_mapping)
+
     single_effector_mapping["effectors"]["gripper"]["route_key"] = 7
     with pytest.raises(ValueError, match="route_key must be a string"):
         config_from_mapping(single_effector_mapping)
+
+
+def test_root_config_example_yaml_loads_cleanly() -> None:
+    root = Path(__file__).resolve().parent.parent
+    config = load_config(root / "config.example.yaml")
+
+    assert config.endpoint_id == "effector.controller"
+    assert list(config.effectors) == ["right_gripper", "left_gripper"]
+    assert config.effectors["right_gripper"].opening_bounds == (0.0, 0.105)
+    assert config.effectors["left_gripper"].opening_bounds == (0.0, 0.105)
 
 
 def test_endpoint_id_and_effector_keys_are_validated(

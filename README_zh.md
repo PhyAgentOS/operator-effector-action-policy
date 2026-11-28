@@ -2,22 +2,13 @@
 
 [English](README.md) | [简体中文](README_zh.md)
 
-独立 Dora policy node，独占同一台机器人所有末端的统一 Forge ToolEndpoint
+独立 Dora 策略节点，独占同一台机器人所有末端的统一 Forge ToolEndpoint
 `effector.controller`：对外回答 `describe` 能力自省，并把强类型 `set_opening` 目标路由到对应的
-`forge_msgs.GripperCommand` 控制器。灵巧手的 `set_posture` / `set_joints` operation 槽位已预留，
-待后续 hand driver 接入后启用。
+`forge_msgs.GripperCommand` 控制器。配置灵巧手时会声明预留的 `set_posture` / `set_joints`
+operation 槽位，待后续灵巧手驱动接入后启用。
 
-## BREAKING CHANGE：Forge 2.x / Dora 1.x 迁移
-
-本次从 Forge 1.x / Dora 0.4.x 升级需要协同部署。节点对接前必须对齐 Forge 包、Dora CLI/coordinator/daemon、本节点及上下游节点的版本；不支持在 Forge 1.x 部署中只替换单个节点。可执行产物也需要使用匹配环境重新构建和部署。仍使用旧技术栈的部署请保留在 `stable/1.x`。
-
-本轮验证的 Python 基线为 `forge-msgs==2.1.0`、`Pillow==13.0.0`、`forge-common==2.1.0`、按需使用的 `forge-robot` / `forge-policy` / `forge-kinematics` / `forge-tool` 为 `2.0.0`，以及 `dora-rs==1.0.1`。同时遵守本仓库的 Python 和 SDK 平台要求。Forge 各包族独立发布，无需强行使用同一个版本号。Rust 节点继续使用已发布的 `forge_msgs` crate `2.0.0` 和 Dora `1.0.1`；Python Msgs `2.1.0` 不要求升级到尚未发布的 Rust `2.1.0`。消息命名空间 `forge_msgs.v1` 保持不变。
-
-这里的 breaking change 指旧技术栈的部署迁移，不代表真机、真实模型或长时间运行已完成验收。
-
-本版本取代单夹爪 `gripper.controller` 节点（`operator-gripper-action-policy` 2.0.0）：同一个节点管理
-`right_gripper`、`left_gripper` 及未来灵巧手，异构机型（Piper `0.105 m`、Zerith `0.08 m`）不再在同一个
-Gateway schema 中冲突。
+单个节点即可统一管理 `right_gripper`、`left_gripper` 或任意异构夹爪组合（例如 `0.105 m` 与
+`0.08 m` 并存）及未来灵巧手，避免不同物理行程在共享 Gateway schema 中冲突。
 
 ## Node、Endpoint 与 Tool API
 
@@ -28,7 +19,7 @@ Gateway schema 中冲突。
 | 直接 HTTP Tool API | 0；本 Node 不监听 HTTP，调用地址属于 Gateway |
 | Endpoint 数 | 1：`effector.controller`（`endpoint_id` 可配置） |
 | operation 数 | 纯 `parallel_jaw` 配置下 2 个：`describe`（Query）与 `set_opening`（Action，可取消、可查状态，`max_concurrency` = 平行夹爪数量）；配置了 `dexterous_hand` 时额外增加预留的 `set_posture` / `set_joints` Action 槽位 |
-| Gateway Tool 数 | 由部署的 `tools.specs` 决定；`piper_dual` 为每个夹爪各配置一个 Tool |
+| Gateway Tool 数 | 由部署的 `tools.specs` 决定（例如为每个夹爪各配置一个 Tool） |
 
 | Tool ID（Skill 配置） | Endpoint / operation | provider Node |
 | --- | --- | --- |
@@ -51,8 +42,8 @@ Gateway -> effector_action_policy -> gripper_goal/right -> right_gac -> robot_ro
 [descriptor、`describe` 与 `set_opening`](src/effector_action_policy_node/endpoint.py)、
 [Dora runner](src/effector_action_policy_node/runner.py)。
 
-兼容性：当前依赖声明为 `dora-rs>=1.0.1,<2`、`forge-msgs>=2.1.0,<3`、`forge-tool[dora]>=2.0.0,<3`
-与 `pyyaml>=6.0`；以 [pyproject.toml](pyproject.toml) 为准。Tool 协议实现来自正式
+兼容性：当前依赖声明为 `dora-rs>=1.0.1,<2`、`forge-msgs>=2.1.0,<3`、`forge-tool[dora]>=2.0.0,<3`、
+`pyarrow>=15` 与 `pyyaml>=6.0`；以 [pyproject.toml](pyproject.toml) 为准。Tool 协议实现来自正式
 `forge-tool[dora]` 分发包。这些声明不构成跨版本互操作保证；使用制品时还需核对 build revision
 和 Skill lock。
 
@@ -61,7 +52,7 @@ Gateway -> effector_action_policy -> gripper_goal/right -> right_gac -> robot_ro
 
 ## 配置
 
-节点以 `--config <effectors.yaml>` 启动；部署接线参见 [Piper 双臂 Dataflow](../../docs/dataflow.piper_dual.yaml)。
+节点以 `--config <effectors.yaml>` 启动；完整字段说明与示例参见 [config.example.yaml](config.example.yaml)。
 
 ```yaml
 endpoint_id: effector.controller
@@ -84,15 +75,15 @@ effectors:
 
 * `endpoint_id` 缺省为 `effector.controller`。
 * 单末端部署可令 `route_key` 为空字符串，此时 Dora 端口保持无后缀
-  （`gripper_goal`、`gripper_cancel`、`gripper_feedback`、`gripper_result`），与 2.0.0 完全兼容。
+  （`gripper_goal`、`gripper_cancel`、`gripper_feedback`、`gripper_result`）。
   非空 `route_key` 必须匹配 `[a-z][a-z0-9_]*`，且在同一份配置中唯一。
 * `min_opening_m` / `max_opening_m` / `max_effort_n` 对 `parallel_jaw` 必填，对 `dexterous_hand`
-  选填。这是整机物理极值的唯一声明处，下游 schema 不再写死 `0.105`。
+  选填。本节点直接按配置强制校验每个末端的物理行程和最大夹持力边界，下游 Gateway schema 无需写死机型极值。
 * `joint_name` 可选，仅用于填充 `describe` 的参考性 `measured_opening_m`。
 
 ## 契约
 
-**`describe`（Query）** 接受 `{}` 或 `{"effector_id": "<id>"}`，返回：
+**`describe`（Query）** 接受 `{}`、`{"effector_id": null}` 或 `{"effector_id": "<id>"}`，返回：
 
 ```json
 {"effectors": {"right_gripper": {
@@ -105,11 +96,12 @@ effectors:
 `null`。`active` 表示该末端当前是否持有执行槽位。
 
 **`set_opening`（Action）** 参数严格为
-`{"effector_id": str, "opening_m": float, "max_effort_n": float | null, "max_velocity_mps": float | null}`。
+`{"effector_id": str | null, "opening_m": float, "max_effort_n": float | null, "max_velocity_mps": float | null}`。
 
-* 仅当只配置了一个 `parallel_jaw` 末端时 `effector_id` 可省略。
+* 仅当只配置了一个 `parallel_jaw` 末端时 `effector_id` 可省略（或传 `null`）。
 * `opening_m` 超出 `[min_opening_m - 1e-6, max_opening_m + 1e-6]` 时返回 `EFFECTOR_OUT_OF_RANGE`
-  （不可重试）；落在该 epsilon 内的值会被夹紧到边界。
+  （不可重试）；落在该 epsilon 内的值会被夹紧到边界。传入 `max_effort_n` 且超出配置的
+  `max_effort_n + 1e-6` 时同样返回 `EFFECTOR_OUT_OF_RANGE`。
 * 各末端独立并发：`right_gripper` 与 `left_gripper` 可同时执行；对**同一正在执行**末端再下发目标返回
   `RESOURCE_BUSY`（可重试）。
 * 同一 `ToolExecutionKey` 以相同参数重试是幂等的，不会重复下发；参数不同则返回
@@ -130,14 +122,14 @@ effectors:
 `set_posture(effector_id, posture_name, force_scale=1.0)` 与
 `set_joints(effector_id, positions, max_effort=None)` **仅在**存在 `kind: dexterous_hand` 末端时声明。
 参数按同等严格度校验；由于目前没有灵巧手传输层，所有被受理的调用都会以
-`EFFECTOR_UNSUPPORTED_OPERATION` 拒绝，未来 hand driver 替换 runner 中的预留槽位即可。本节点没有弱类型
+`EFFECTOR_UNSUPPORTED_OPERATION` 拒绝，未来灵巧手驱动替换 runner 中的预留槽位即可。本节点没有弱类型
 万能字典命令：未声明参数一律拒绝，绝不透传。
 
 ## 安装与运行
 
 ```bash
 uv sync
-uv run effector-action-policy --config /path/to/effectors.yaml
+uv run effector-action-policy --config config.example.yaml
 ```
 
 ## Dora 端口
@@ -161,8 +153,7 @@ uv run effector-action-policy --config /path/to/effectors.yaml
 
 runner 组合 Forge 公共 `ToolEndpointHandler`、`DoraToolEndpointBinding` 与 `EndpointLease`，不自行实现
 Tool Wire dispatch。若 feedback/result 出现在属于其他末端的路由上，会被丢弃并告警，绝不归属到错误的夹爪。
-进程停止时先停止接收新 goal，并对所有活跃末端请求取消，然后注销。cancel 被接收不代表 controller 已确认
-终态，因此存在活跃 goal 的 shutdown 明确报告为 ambiguous（`OUTCOME_UNKNOWN`），不谎称完成。
+进程停止（`STOP`、`ERROR` 或事件流 EOF）时统一先停止接收新 goal、对所有活跃末端请求取消、尽力发送注销消息并关闭异步运行器。cancel 被接收不代表 controller 已确认终态，因此存在活跃 goal 的 shutdown 明确报告为 ambiguous（`OUTCOME_UNKNOWN`），不谎称完成。
 
 ## 测试与构建
 
@@ -185,12 +176,3 @@ uv run ruff check .
 ## 许可证
 
 本仓库使用 Apache-2.0，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
-
-## Forge 2.x 迁移
-
-本分支准备节点版本 `2.0.0`，适配 Dora 1.x，迁移验证锁定 Dora `1.0.1`。使用正式 Forge 2.x 分发包；
-Common 至少为 `2.1.0`。此次更新包括依赖锁文件与各独立可执行入口。
-
-每轮报告必须列出仓库、改动和测试证据，包括各节点的 `dora run` 记录，以及包含
-`adapter-forge-gateway` 的串联测试。缺少硬件或模型的验收项保持待验证。源码 PR 不等于正式发布；
-整体验收通过后再同步 GitLab。

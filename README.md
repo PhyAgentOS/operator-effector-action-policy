@@ -6,19 +6,12 @@ Standalone Dora policy Node that owns the unified Forge ToolEndpoint
 `effector.controller` for every end effector of one robot: it answers `describe` about
 the configured inventory and routes a typed `set_opening` goal to the matching
 `forge_msgs.GripperCommand` controller. Dexterous-hand `set_posture` / `set_joints`
-operation slots are declared but reserved for a later hand driver.
+operation slots are declared when configured and reserved for a future hand driver.
 
-## BREAKING CHANGE: Forge 2.x / Dora 1.x migration
+One Node manages `right_gripper`, `left_gripper`, or any heterogeneous combination of
+jaws (for example `0.105 m` alongside `0.08 m`) and hands without conflicting bounds in a
+shared Gateway schema.
 
-This migration from Forge 1.x / Dora 0.4.x requires coordinated deployment. Align the Forge packages, Dora CLI/coordinator/daemon, this node and its peer nodes before connecting a dataflow; replacing only one node in a Forge 1.x deployment is unsupported. Rebuild and redeploy executable artifacts with the matching environment. Keep `stable/1.x` for deployments that still use the previous stack.
-
-The validated Python baseline is `forge-msgs==2.1.0`, `Pillow==13.0.0`, `forge-common==2.1.0`, the applicable `forge-robot` / `forge-policy` / `forge-kinematics` / `forge-tool` packages at `2.0.0`, and `dora-rs==1.0.1`. Respect this repository's Python and SDK platform requirements. Forge package families have independent versions. Rust nodes retain the published `forge_msgs` crate `2.0.0` with Dora `1.0.1`; Python Msgs `2.1.0` does not require a nonexistent Rust `2.1.0` release. The `forge_msgs.v1` message namespace remains unchanged.
-
-This notice describes the deployment break from the previous stack; it does not declare hardware, real-model or sustained-run acceptance complete.
-
-This release replaces the single-gripper `gripper.controller` node (`operator-gripper-action-policy` 2.0.0): one Node now manages `right_gripper`, `left_gripper` and any future hand, so
-heterogeneous machines (Piper `0.105 m`, Zerith `0.08 m`) no longer conflict in one Gateway
-schema. 
 ## Node, Endpoint and Tool API
 
 | Item | Current implementation |
@@ -28,7 +21,7 @@ schema.
 | Direct HTTP Tool API | 0; this Node does not listen on HTTP; Gateway owns the invocation URL |
 | Endpoints | 1: `effector.controller` (`endpoint_id` is configurable) |
 | Operations | 2 for `parallel_jaw`-only inventories: `describe` (Query) and `set_opening` (Action, cancellable, status supported, `max_concurrency = number of parallel jaws`); 4 when a `dexterous_hand` effector is configured, adding the reserved `set_posture` / `set_joints` Action slots |
-| Gateway Tools | Deployment-defined in `tools.specs`; the `piper_dual` profile maps one Tool per gripper |
+| Gateway Tools | Deployment-defined in `tools.specs` (for example one Tool per gripper) |
 
 | Tool ID (Skill configuration) | Endpoint / operation | Provider Node |
 | --- | --- | --- |
@@ -54,8 +47,8 @@ Implementation: [configuration](src/effector_action_policy_node/config.py),
 [Dora runner](src/effector_action_policy_node/runner.py).
 
 Compatibility: current dependency declarations are `dora-rs>=1.0.1,<2`, `forge-msgs>=2.1.0,<3`,
-`forge-tool[dora]>=2.0.0,<3` and `pyyaml>=6.0`. See [pyproject.toml](pyproject.toml). The Tool
-protocol implementation comes from the official `forge-tool[dora]` distribution. These
+`forge-tool[dora]>=2.0.0,<3`, `pyarrow>=15` and `pyyaml>=6.0`. See [pyproject.toml](pyproject.toml).
+The Tool protocol implementation comes from the official `forge-tool[dora]` distribution. These
 declarations do not guarantee cross-version interoperability; also check the build revision and
 Skill lock when using artifacts.
 
@@ -64,7 +57,8 @@ configuration/contracts. Follow the [Node README contract](https://github.com/Ph
 
 ## Configuration
 
-The Node is started with `--config <effectors.yaml>`.
+The Node is started with `--config <effectors.yaml>`; see [config.example.yaml](config.example.yaml)
+for a fully annotated configuration template.
 
 ```yaml
 endpoint_id: effector.controller
@@ -87,17 +81,16 @@ effectors:
 
 * `endpoint_id` defaults to `effector.controller`.
 * `route_key` may be empty for a single-effector deployment; the Dora ports then stay
-  un-suffixed (`gripper_goal`, `gripper_cancel`, `gripper_feedback`, `gripper_result`), which is
-  the 2.0.0-compatible layout. A non-empty `route_key` must match `[a-z][a-z0-9_]*` and is
-  unique per inventory.
+  un-suffixed (`gripper_goal`, `gripper_cancel`, `gripper_feedback`, `gripper_result`).
+  A non-empty `route_key` must match `[a-z][a-z0-9_]*` and is unique per inventory.
 * `min_opening_m` / `max_opening_m` / `max_effort_n` are mandatory for `parallel_jaw` and optional
-  for `dexterous_hand`. These are the only declaration of the machine's physical bounds; no
-  downstream schema hard-codes `0.105` any more.
+  for `dexterous_hand`. These declare and enforce each effector's physical bounds directly in
+  this policy node without hard-coding machine limits in downstream Gateway schemas.
 * `joint_name` is optional and only feeds the advisory `measured_opening_m` field of `describe`.
 
 ## Contract
 
-**`describe` (Query)** accepts `{}` or `{"effector_id": "<id>"}` and returns:
+**`describe` (Query)** accepts `{}`, `{"effector_id": null}`, or `{"effector_id": "<id>"}` and returns:
 
 ```json
 {"effectors": {"right_gripper": {
@@ -111,11 +104,13 @@ effectors:
 whether that effector currently holds an execution slot.
 
 **`set_opening` (Action)** accepts exactly
-`{"effector_id": str, "opening_m": float, "max_effort_n": float | null, "max_velocity_mps": float | null}`.
+`{"effector_id": str | null, "opening_m": float, "max_effort_n": float | null, "max_velocity_mps": float | null}`.
 
-* `effector_id` may be omitted only when exactly one `parallel_jaw` effector is configured.
+* `effector_id` may be omitted (or `null`) only when exactly one `parallel_jaw` effector is configured.
 * `opening_m` outside `[min_opening_m - 1e-6, max_opening_m + 1e-6]` is rejected with
   `EFFECTOR_OUT_OF_RANGE` (not retryable); a value inside that epsilon is clamped onto the bound.
+  When `max_effort_n` is supplied, values exceeding the configured `max_effort_n + 1e-6` are
+  likewise rejected with `EFFECTOR_OUT_OF_RANGE`.
 * Effectors execute independently: `right_gripper` and `left_gripper` may run at the same time.
   A second goal for an **already active** effector is rejected with `RESOURCE_BUSY`
   (retryable).
@@ -147,7 +142,7 @@ forwarded.
 
 ```bash
 uv sync
-uv run effector-action-policy --config /path/to/effectors.yaml
+uv run effector-action-policy --config config.example.yaml
 ```
 
 ## Dora ports
@@ -172,10 +167,11 @@ Outputs:
 The runner composes Forge's public `ToolEndpointHandler`, `DoraToolEndpointBinding` and
 `EndpointLease`; it does not implement its own Tool Wire dispatch. A feedback or result arriving
 on a route that belongs to a different effector is dropped with a warning instead of being
-attributed to the wrong jaw. Shutdown first stops accepting new goals and requests cancellation
-for every active effector, then unregisters. Accepted cancellation is not a controller-confirmed
-terminal state, so a shutdown with an active goal is explicitly reported as ambiguous
-(`OUTCOME_UNKNOWN`) rather than as completion.
+attributed to the wrong jaw. Shutdown (`STOP`, `ERROR`, or event-stream EOF) stops accepting new
+goals, requests cancellation for every active effector, unregisters the lease on a best-effort
+basis, and closes the async runner. Accepted cancellation is not a controller-confirmed terminal
+state, so a shutdown with an active goal is explicitly reported as ambiguous (`OUTCOME_UNKNOWN`)
+rather than as completion.
 
 ## Test and build
 
@@ -198,11 +194,3 @@ uv run ruff check .
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
-
-## Forge 2.x migration
-
-This branch prepares node version `2.0.0` for Dora 1.x, frozen to Dora `1.0.1` for migration validation. It uses the official Forge 2.x distributions; Common is at least `2.1.0`. Regenerated locks and all executable entrypoints are part of the change.
-
-Every change report must list repository, changes and test evidence, including per-node `dora run` records and a chained test containing `adapter-forge-gateway`. Unavailable hardware/model checks remain pending. Source PRs do not publish stable releases or synchronize GitLab; synchronization follows full acceptance.
-
-ToolEndpoint implementations come from `forge-tool[dora]>=2.0.0,<3`; messages use the public `forge_msgs.ToolMessage`.
