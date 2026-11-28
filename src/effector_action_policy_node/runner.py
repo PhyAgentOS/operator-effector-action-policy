@@ -92,8 +92,9 @@ class EffectorActionPolicyRunner:
         )
         operations: dict[str, Any] = {
             DESCRIBE_OPERATION: self.describe,
-            SET_OPENING_OPERATION: self.endpoint,
         }
+        if config.parallel_jaw_effectors:
+            operations[SET_OPENING_OPERATION] = self.endpoint
         if config.has_dexterous_hand:
             for name in (SET_POSTURE_OPERATION, SET_JOINTS_OPERATION):
                 operations[name] = ReservedDexterousOperation(name, config)

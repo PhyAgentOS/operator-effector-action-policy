@@ -758,3 +758,34 @@ def test_runner_declares_and_rejects_reserved_hand_operations(
     assert isinstance(wrong_kind, ToolError)
     assert wrong_kind.code == "EFFECTOR_UNSUPPORTED_OPERATION"
     assert wrong_kind.details == {"effector_id": "piper_gripper", "kind": "parallel_jaw"}
+
+
+def test_pure_dexterous_hand_inventory_omits_set_opening() -> None:
+    from effector_action_policy_node.config import config_from_mapping
+
+    hand_only = config_from_mapping(
+        {
+            "effectors": {
+                "right_hand": {
+                    "kind": "dexterous_hand",
+                    "route_key": "hand",
+                }
+            }
+        }
+    )
+    runner, node = make_runner(hand_only)
+
+    assert [operation.name for operation in runner.descriptor.operations] == [
+        "describe",
+        "set_posture",
+        "set_joints",
+    ]
+    invoke(runner, "describe", {}, invocation_id="hand-desc")
+    described = response_for(node, "invoke-hand-desc")
+    assert isinstance(described, ToolResult)
+    assert described.status == "succeeded"
+    assert described.outputs["effectors"]["right_hand"]["supported_operations"] == [
+        "describe",
+        "set_posture",
+        "set_joints",
+    ]

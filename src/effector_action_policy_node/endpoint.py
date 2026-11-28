@@ -860,9 +860,9 @@ class ReservedDexterousOperation:
 def build_descriptor(config: EffectorPolicyConfig) -> ToolEndpointDescriptor:
     """Build the endpoint descriptor for one effector inventory.
 
-    ``set_posture`` / ``set_joints`` are declared only when at least one configured
-    effector is a dexterous hand, so a pure ``parallel_jaw`` deployment exposes exactly
-    ``describe`` and ``set_opening``.
+    ``set_opening`` is declared only when at least one configured effector is a
+    ``parallel_jaw``, and ``set_posture`` / ``set_joints`` are declared only when at least
+    one configured effector is a ``dexterous_hand``.
     """
     operations = [
         ToolOperationDescriptor(
@@ -870,14 +870,17 @@ def build_descriptor(config: EffectorPolicyConfig) -> ToolEndpointDescriptor:
             semantics="query",
             max_concurrency=1,
         ),
-        ToolOperationDescriptor(
-            name=SET_OPENING_OPERATION,
-            semantics="action",
-            cancellable=True,
-            status_supported=True,
-            max_concurrency=max(1, len(config.parallel_jaw_effectors)),
-        ),
     ]
+    if config.parallel_jaw_effectors:
+        operations.append(
+            ToolOperationDescriptor(
+                name=SET_OPENING_OPERATION,
+                semantics="action",
+                cancellable=True,
+                status_supported=True,
+                max_concurrency=len(config.parallel_jaw_effectors),
+            )
+        )
     if config.has_dexterous_hand:
         hand_concurrency = max(1, len(config.dexterous_hand_effectors))
         for name in (SET_POSTURE_OPERATION, SET_JOINTS_OPERATION):
