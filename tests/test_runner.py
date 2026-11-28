@@ -656,7 +656,29 @@ def test_inline_endpoint_lease_fallback_when_manager_absent(
     assert lease.acknowledge(accepted, 1.5) is True
     assert lease.is_registered is True
     assert lease.poll(2.0) is None
-    renew = lease.poll(2.6)
+
+    # Lease expiration must clear is_registered immediately even while probes are unready.
+    ready["ok"] = False
+    assert lease.poll(5.0) is None
+    assert lease.is_ready is False
+    assert lease.is_registered is False
+
+    # Missing/invalid lease_ttl_ms on an accepted ack must back off rather than busy-loop.
+    ready["ok"] = True
+    retry_reg = lease.poll(5.0)
+    assert retry_reg is not None
+    bad_ack = real_forge_tool.ToolEnvelope(
+        protocol=retry_reg.protocol,
+        message_type="endpoint.registry.response",
+        request_id=retry_reg.request_id,
+        endpoint_id=retry_reg.endpoint_id,
+        endpoint_instance_id=retry_reg.endpoint_instance_id,
+        payload={"status": "accepted", "lease_ttl_ms": 0},
+    )
+    assert lease.acknowledge(bad_ack, 5.1) is False
+    assert lease.is_registered is False
+    assert lease.poll(5.2) is None
+    renew = lease.poll(5.35)
     assert renew is not None
     assert renew.message_type == "endpoint.register"
 
