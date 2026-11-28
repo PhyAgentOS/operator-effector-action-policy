@@ -1,0 +1,514 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+import pyarrow as pa
+from forge_msgs import (
+    GripperCommandFeedback,
+    GripperCommandGoal,
+    GripperCommandResult,
+    JointState,
+    ToolMessage,
+)
+from forge_tool import (
+    ToolAccepted,
+    ToolContext,
+    ToolError,
+    ToolExecutionKey,
+    ToolRequest,
+    ToolResult,
+    control_response_from_payload,
+    invoke_response_from_payload,
+    make_control_request_envelope,
+    make_invoke_request_envelope,
+    make_result_request_envelope,
+    result_response_from_payload,
+)
+from forge_tool.dora import tool_envelope_to_message, tool_message_to_envelope
+
+from effector_action_policy_node.config import EffectorPolicyConfig
+from effector_action_policy_node.runner import EffectorActionPolicyRunner
+
+
+class Node:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, object, dict[str, Any]]] = []
+
+    def send_output(self, output_id: str, value: object, **kwargs: Any) -> None:
+        self.sent.append((output_id, value, kwargs))
+
+
+def envelope(value: object) -> Any:
+    return tool_message_to_envelope(ToolMessage.from_arrow(value))
+
+
+def envelopes(node: Node) -> list[Any]:
+    return [envelope(value) for output_id, value, _ in node.sent if output_id == "tool_out"]
+
+
+def events(node: Node) -> list[Any]:
+    return [item for item in envelopes(node) if item.message_type == "tool.event"]
+
+
+def response_for(node: Node, request_id: str) -> ToolAccepted | ToolResult | ToolError:
+    for item in envelopes(node):
+        if item.message_type == "tool.invoke.response" and item.request_id == request_id:
+            return invoke_response_from_payload(item.payload)
+    raise AssertionError(f"no invoke response for {request_id!r}")
+
+
+def context_for(
+    runner: EffectorActionPolicyRunner, operation: str, invocation_id: str
+) -> ToolContext:
+    return ToolContext(
+        execution_key=ToolExecutionKey(invocation_id, "attempt"),
+        tool_id=f"effector.{operation}",
+        implementation_id="effector",
+        endpoint_id=runner.descriptor.endpoint_id,
+        operation=operation,
+    )
+
+
+def dispatch(runner: EffectorActionPolicyRunner, request: Any) -> None:
+    runner.process_event(
+        {
+            "type": "INPUT",
+            "id": "tool_in",
+            "value": tool_envelope_to_message(request).to_arrow(),
+        }
+    )
+
+
+def invoke(
+    runner: EffectorActionPolicyRunner,
+    operation: str,
+    arguments: Mapping[str, Any],
+    *,
+    invocation_id: str,
+) -> None:
+    request = make_invoke_request_envelope(
+        ToolRequest(dict(arguments)),
+        context_for(runner, operation, invocation_id),
+        request_id=f"invoke-{invocation_id}",
+        endpoint_instance_id=runner.endpoint_instance_id,
+    )
+    dispatch(runner, request)
+
+
+def envelope_for(node: Node, request_id: str, message_type: str) -> Any:
+    for item in envelopes(node):
+        if item.message_type == message_type and item.request_id == request_id:
+            return item
+    raise AssertionError(f"no {message_type} for {request_id!r}")
+
+
+def goal_output(node: Node, port: str) -> tuple[GripperCommandGoal, str]:
+    call = next(item for item in node.sent if item[0] == port)
+    return GripperCommandGoal.from_arrow(call[1]), call[2]["metadata"]["goal_id"]
+
+
+def send_feedback(
+    runner: EffectorActionPolicyRunner, port: str, goal_id: str, position: float
+) -> None:
+    feedback = GripperCommandFeedback(
+        elapsed_ns=10,
+        position=position,
+        velocity=None,
+        effort=None,
+        stalled=False,
+        reached_goal=False,
+    )
+    runner.process_event(
+        {
+            "type": "INPUT",
+            "id": port,
+            "value": feedback.to_arrow(),
+            "metadata": {"parameters": {"goal_id": goal_id}},
+        }
+    )
+
+
+def send_result(
+    runner: EffectorActionPolicyRunner,
+    port: str,
+    goal_id: str,
+    *,
+    position: float,
+    goal_status: str = "succeeded",
+) -> None:
+    result = GripperCommandResult(
+        error_code="SUCCESS",
+        message="done",
+        elapsed_ns=20,
+        position=position,
+        velocity=0.0,
+        effort=1.0,
+        stalled=False,
+        reached_goal=True,
+    )
+    runner.process_event(
+        {
+            "type": "INPUT",
+            "id": port,
+            "value": result.to_arrow(),
+            # The controller emits flat action metadata; feedback above uses the nested
+            # ``parameters`` shape so both accepted layouts stay covered.
+            "metadata": {"goal_id": goal_id, "goal_status": goal_status},
+        }
+    )
+
+
+def make_runner(
+    config: EffectorPolicyConfig, node: Node | None = None
+) -> tuple[EffectorActionPolicyRunner, Node]:
+    target = node or Node()
+    return (
+        EffectorActionPolicyRunner(
+            target,
+            config,
+            endpoint_instance_id="instance-1",
+            clock=lambda: 10.0,
+        ),
+        target,
+    )
+
+
+def test_runner_registers_the_lease_and_routes_right_goal(
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    runner, node = make_runner(piper_dual_config)
+
+    runner.process_event({"type": "INPUT", "id": "tick", "value": None})
+    assert node.sent[0][0] == "tool_out"
+    assert envelope(node.sent[0][1]).message_type == "endpoint.register"
+
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "right_gripper", "opening_m": 0.05},
+        invocation_id="right",
+    )
+    goal, goal_id = goal_output(node, "gripper_goal/right")
+    assert goal.position == 0.05
+    assert goal.max_velocity is None and goal.max_effort is None
+    accepted = response_for(node, "invoke-right")
+    assert isinstance(accepted, ToolAccepted)
+    assert accepted.details == {
+        "goal_id": goal_id,
+        "effector_id": "right_gripper",
+        "idempotent": False,
+    }
+    assert [call[0] for call in node.sent if call[0].startswith("gripper_")] == [
+        "gripper_goal/right"
+    ]
+
+    send_feedback(runner, "gripper_feedback/right", goal_id, 0.03)
+    progress = events(node)
+    assert [item.payload["type"] for item in progress] == ["progress"]
+    assert progress[0].payload["data"] == {
+        "goal_id": goal_id,
+        "effector_id": "right_gripper",
+        "elapsed_ns": 10,
+        "position": 0.03,
+        "velocity": None,
+        "effort": None,
+        "stalled": False,
+        "reached_goal": False,
+    }
+
+    send_result(runner, "gripper_result/right", goal_id, position=0.05)
+    assert [item.payload["type"] for item in events(node)] == [
+        "progress",
+        "executor_completed",
+    ]
+
+
+def test_runner_runs_both_effectors_concurrently(
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    runner, node = make_runner(piper_dual_config)
+
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "right_gripper", "opening_m": 0.04},
+        invocation_id="right",
+    )
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "left_gripper", "opening_m": 0.06},
+        invocation_id="left",
+    )
+
+    right_goal, right_goal_id = goal_output(node, "gripper_goal/right")
+    left_goal, left_goal_id = goal_output(node, "gripper_goal/left")
+    assert (right_goal.position, left_goal.position) == (0.04, 0.06)
+    assert right_goal_id != left_goal_id
+    assert isinstance(response_for(node, "invoke-right"), ToolAccepted)
+    assert isinstance(response_for(node, "invoke-left"), ToolAccepted)
+
+    send_result(runner, "gripper_result/right", right_goal_id, position=0.04)
+    send_result(runner, "gripper_result/left", left_goal_id, position=0.06)
+
+    completed = [
+        item.payload["data"]["effector_id"]
+        for item in events(node)
+        if item.payload["type"] == "executor_completed"
+    ]
+    assert completed == ["right_gripper", "left_gripper"]
+    assert runner.endpoint.active_effector_ids == ()
+
+
+def test_runner_rejects_a_second_goal_for_the_same_effector(
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    runner, node = make_runner(piper_dual_config)
+
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "right_gripper", "opening_m": 0.04},
+        invocation_id="one",
+    )
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "right_gripper", "opening_m": 0.02},
+        invocation_id="two",
+    )
+
+    busy = response_for(node, "invoke-two")
+    assert isinstance(busy, ToolError)
+    assert busy.code == "RESOURCE_BUSY"
+    assert busy.retryable is True
+    goal_calls = [call for call in node.sent if call[0].startswith("gripper_goal")]
+    assert len(goal_calls) == 1
+
+
+def test_runner_feeds_describe_from_joint_state(
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    runner, node = make_runner(piper_dual_config)
+
+    runner.process_event(
+        {
+            "type": "INPUT",
+            "id": "joint_state",
+            "value": JointState(
+                name=["right_gripper", "left_gripper"],
+                position=[0.032, 0.041],
+            ).to_arrow(),
+        }
+    )
+    invoke(runner, "describe", {}, invocation_id="describe")
+
+    described = response_for(node, "invoke-describe")
+    assert isinstance(described, ToolResult)
+    assert described.status == "succeeded"
+    effectors = described.outputs["effectors"]
+    assert effectors["right_gripper"]["measured_opening_m"] == 0.032
+    assert effectors["left_gripper"]["measured_opening_m"] == 0.041
+    assert effectors["right_gripper"]["max_opening_m"] == 0.105
+
+
+def test_runner_drops_cross_effector_feedback(
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    runner, node = make_runner(piper_dual_config)
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "right_gripper", "opening_m": 0.04},
+        invocation_id="right",
+    )
+    _, goal_id = goal_output(node, "gripper_goal/right")
+    assert events(node) == []
+
+    send_feedback(runner, "gripper_feedback/left", goal_id, 0.03)
+    assert events(node) == []
+
+    send_feedback(runner, "gripper_feedback/right", goal_id, 0.03)
+    assert [item.payload["type"] for item in events(node)] == ["progress"]
+
+
+def test_runner_ignores_undeclared_and_invalid_inputs(
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    runner, _ = make_runner(piper_dual_config)
+
+    assert (
+        runner.process_event(
+            {"type": "INPUT", "id": "gripper_feedback/ghost", "value": None}
+        )
+        is None
+    )
+    assert (
+        runner.process_event(
+            {
+                "type": "INPUT",
+                "id": "joint_state",
+                "value": pa.RecordBatch.from_pydict({"wrong": pa.array([1])}),
+            }
+        )
+        is None
+    )
+    assert runner.process_event({"type": "UNKNOWN"}) is None
+
+
+def test_runner_stop_cancels_every_active_goal_before_unregister(
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    runner, node = make_runner(piper_dual_config)
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "right_gripper", "opening_m": 0.04},
+        invocation_id="right",
+    )
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "left_gripper", "opening_m": 0.05},
+        invocation_id="left",
+    )
+
+    assert runner.process_event({"type": "STOP"}) == 0
+
+    output_ids = [call[0] for call in node.sent]
+    assert "gripper_cancel/right" in output_ids
+    assert "gripper_cancel/left" in output_ids
+    assert envelope(node.sent[-1][1]).message_type == "endpoint.unregister"
+    assert (
+        max(output_ids.index("gripper_cancel/right"), output_ids.index("gripper_cancel/left"))
+        < len(output_ids) - 1
+    )
+
+
+def test_runner_routes_gateway_cancel_and_result_lookup(
+    piper_dual_config: EffectorPolicyConfig,
+) -> None:
+    runner, node = make_runner(piper_dual_config)
+    invoke(
+        runner,
+        "set_opening",
+        {"effector_id": "right_gripper", "opening_m": 0.04},
+        invocation_id="right",
+    )
+    _, goal_id = goal_output(node, "gripper_goal/right")
+
+    dispatch(
+        runner,
+        make_control_request_envelope(
+            "cancel",
+            context_for(runner, "set_opening", "right"),
+            request_id="control-right",
+            endpoint_instance_id=runner.endpoint_instance_id,
+            reason="operator",
+        ),
+    )
+    cancel_call = next(call for call in node.sent if call[0] == "gripper_cancel/right")
+    assert cancel_call[2]["metadata"] == {"goal_id": goal_id}
+    control = control_response_from_payload(
+        envelope_for(node, "control-right", "tool.control.response").payload
+    )
+    assert control.command == "cancel"
+    assert control.status == "accepted"
+
+    send_result(
+        runner, "gripper_result/right", goal_id, position=0.01, goal_status="canceled"
+    )
+
+    dispatch(
+        runner,
+        make_result_request_envelope(
+            context_for(runner, "set_opening", "right"),
+            request_id="result-right",
+            endpoint_instance_id=runner.endpoint_instance_id,
+        ),
+    )
+    lookup = result_response_from_payload(
+        envelope_for(node, "result-right", "tool.result.response").payload
+    )
+    assert lookup.status == "available"
+    assert lookup.result is not None
+    assert lookup.result.status == "cancelled"
+    assert lookup.result.outputs["effector_id"] == "right_gripper"
+    assert runner.endpoint.active_effector_ids == ()
+
+
+def test_runner_error_stops_the_node(piper_dual_config: EffectorPolicyConfig) -> None:
+    runner, _ = make_runner(piper_dual_config)
+
+    assert runner.process_event({"type": "ERROR", "error": "boom"}) == 1
+
+
+def test_runner_keeps_legacy_unsuffixed_ports(
+    single_effector_config: EffectorPolicyConfig,
+) -> None:
+    runner, node = make_runner(single_effector_config)
+
+    invoke(runner, "set_opening", {"opening_m": 0.04}, invocation_id="legacy")
+    goal, goal_id = goal_output(node, "gripper_goal")
+    assert goal.position == 0.04
+    accepted = response_for(node, "invoke-legacy")
+    assert isinstance(accepted, ToolAccepted)
+    assert accepted.details["effector_id"] == "gripper"
+
+    send_feedback(runner, "gripper_feedback", goal_id, 0.02)
+    send_result(runner, "gripper_result", goal_id, position=0.04)
+
+    assert [item.payload["type"] for item in events(node)] == [
+        "progress",
+        "executor_completed",
+    ]
+    assert [call[0] for call in node.sent if call[0].startswith("gripper_")] == [
+        "gripper_goal"
+    ]
+    assert not any("/" in call[0] for call in node.sent)
+
+
+def test_runner_declares_and_rejects_reserved_hand_operations(
+    dexterous_config: EffectorPolicyConfig,
+) -> None:
+    runner, node = make_runner(dexterous_config)
+
+    assert [operation.name for operation in runner.descriptor.operations] == [
+        "describe",
+        "set_opening",
+        "set_posture",
+        "set_joints",
+    ]
+
+    invoke(
+        runner,
+        "set_posture",
+        {"effector_id": "right_hand", "posture_name": "pinch", "force_scale": 1.0},
+        invocation_id="posture",
+    )
+    posture = response_for(node, "invoke-posture")
+    assert isinstance(posture, ToolError)
+    assert posture.code == "EFFECTOR_UNSUPPORTED_OPERATION"
+    assert posture.details == {"operation": "set_posture"}
+
+    invoke(
+        runner,
+        "set_joints",
+        {"effector_id": "right_hand", "positions": [0.0, 0.5]},
+        invocation_id="joints",
+    )
+    joints = response_for(node, "invoke-joints")
+    assert isinstance(joints, ToolError)
+    assert joints.code == "EFFECTOR_UNSUPPORTED_OPERATION"
+
+    invoke(
+        runner,
+        "set_posture",
+        {"effector_id": "piper_gripper", "posture_name": "pinch"},
+        invocation_id="wrong-kind",
+    )
+    wrong_kind = response_for(node, "invoke-wrong-kind")
+    assert isinstance(wrong_kind, ToolError)
+    assert wrong_kind.code == "EFFECTOR_UNSUPPORTED_OPERATION"
+    assert wrong_kind.details == {"effector_id": "piper_gripper", "kind": "parallel_jaw"}
