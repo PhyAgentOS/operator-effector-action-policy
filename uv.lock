@@ -76,8 +76,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "dora-rs", specifier = ">=1.0.1,<2" },
-    { name = "forge-msgs", specifier = ">=2.1.0,<3" },
-    { name = "forge-tool", extras = ["dora"], specifier = ">=2.0.0,<3" },
+    { name = "forge-msgs", specifier = ">=2.2.0,<3" },
+    { name = "forge-tool", extras = ["dora"], specifier = ">=2.1.0,<3" },
     { name = "pyarrow", specifier = ">=15" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
@@ -91,7 +91,7 @@ dev = [
 
 [[package]]
 name = "forge-msgs"
-version = "2.1.0"
+version = "2.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -99,18 +99,18 @@ dependencies = [
     { name = "pyarrow" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/03/77/92849427ec97f1eeac8acc9e3de89a96a440222a867d1e3875b05da61642/forge_msgs-2.1.0.tar.gz", hash = "sha256:56ec84f31331387e75efbf6773413ec2b92cbc46adec08bef2f47916b22a6de3", size = 41181, upload-time = "2026-11-12T07:02:08.661Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2d/65/9c42b2b7ff6b873fe74cec3ec3d6b86a00a4503e1425487a5ba47db95991/forge_msgs-2.2.0.tar.gz", hash = "sha256:a8f8f6f7e3491704529033a1b51023e61fc49042c652c1977c31dd1446c1c400", size = 47344, upload-time = "2026-11-29T04:04:00.562Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/48/c6/55ac34960091f3d38f07bd830951c6b3bfcfabf9fb7d4b15aeb0de642b26/forge_msgs-2.1.0-py3-none-any.whl", hash = "sha256:204e353cf6b6d715cba59935b970f29e2050b35c07dc24a843440377b91baee4", size = 52829, upload-time = "2026-11-12T07:02:07.58Z" },
+    { url = "https://files.pythonhosted.org/packages/14/b7/c2271a57297d2a6a2658615c44ac975df2afabaa9af384fd7330c9c4cd79/forge_msgs-2.2.0-py3-none-any.whl", hash = "sha256:440491050437f8590fc819c287a45568c5689b01f5c161b2de386f2c555901ab", size = 59645, upload-time = "2026-11-29T04:03:59.708Z" },
 ]
 
 [[package]]
 name = "forge-tool"
-version = "2.0.1"
+version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/32/0b/f0f137f573cb4a6979926744305ab906bf753621b7cd890de148b1a36816/forge_tool-2.0.1.tar.gz", hash = "sha256:c59db83813779322c3fab2d72c62850b67e5abcd47b8315445821924a05645fb", size = 35453, upload-time = "2026-11-20T08:31:52.816Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7f/4d/e5674aecf248147799f9b76be8c91371eef91f0c7f138546627751e539b2/forge_tool-2.1.0.tar.gz", hash = "sha256:aef83aee43444b93ce46ab3319a1ae1a048c62624b483b2de473bf8621bc6e68", size = 49986, upload-time = "2026-11-29T04:08:35.933Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ec/37/5a3b929625b5c258126e47c925cfd4bdf0fc4ebeb3274a379edc8da03dfb/forge_tool-2.0.1-py3-none-any.whl", hash = "sha256:5cdc4d04ae7d7dc6a03bda8baae52551feb2ba073ab34d50028080e31648edcb", size = 43792, upload-time = "2026-11-20T08:31:50.939Z" },
+    { url = "https://files.pythonhosted.org/packages/d6/7d/5c28da4d78408b71f931c4571b1a0965bb28db303721a184c01d205b852b/forge_tool-2.1.0-py3-none-any.whl", hash = "sha256:b7937fb01444ec9cd81b6c796a24b3d910fdbe2f4b5dc74be966af2b58225dcf", size = 59794, upload-time = "2026-11-29T04:08:35.017Z" },
 ]
 
 [package.optional-dependencies]
