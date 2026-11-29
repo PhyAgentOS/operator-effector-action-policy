@@ -1,0 +1,61 @@
+# 多末端执行器策略节点（effector-action-policy-node v2.0.0）配置示例
+# 启动方式：
+#   effector-action-policy --config config.example.yaml
+
+# 注册到 tool_out 的 Forge ToolEndpoint 逻辑端点 ID（可选非空字符串，省略时默认 "effector.controller"）。
+endpoint_id: effector.controller
+
+# 调用方可见的 `effector_id` 到具体末端执行器规格的映射表（必填非空字典）。
+effectors:
+  right_gripper:
+    # 必填执行器类型：支持 "parallel_jaw"（平行二指夹爪）或 "dexterous_hand"（多自由度灵巧手预留类型）。
+    kind: parallel_jaw
+
+    # 必填 Dora 路由端口后缀字符串：
+    # - 非空字符串（需匹配正则 ^[a-z][a-z0-9_]*$）路由至带后缀端口：
+    #   gripper_goal/<route_key>、gripper_cancel/<route_key>、
+    #   gripper_feedback/<route_key>、gripper_result/<route_key>；
+    # - 空字符串（""）保留无后缀扁平端口名，兼容单夹爪拓扑。
+    # 所有执行器之间的 `route_key` 必须全局唯一。
+    route_key: right
+
+    # 可选关节名：对应输入 `joint_state` 消息中的实测夹爪关节名称，仅用于填充 `describe` 查询返回中的
+    # `measured_opening_m` 观测值（省略或尚未收到状态帧时返回 null）。显式配置时各执行器不可重复。
+    joint_name: right_gripper
+
+    # 当 kind 为 "parallel_jaw" 时必填（"dexterous_hand" 时可选）：
+    # 允许下发的最小夹爪总开口宽度，单位米（有限数值，必须 <= max_opening_m）。
+    min_opening_m: 0.0
+
+    # 当 kind 为 "parallel_jaw" 时必填（"dexterous_hand" 时可选）：
+    # 允许下发的最大夹爪总开口宽度，单位米（有限数值，必须 >= min_opening_m）。
+    max_opening_m: 0.105
+
+    # 当 kind 为 "parallel_jaw" 时必填（"dexterous_hand" 时可选）：
+    # 允许下发的最大夹持力上限，单位牛顿 N（有限正数 > 0.0）。
+    max_effort_n: 20.0
+
+  left_gripper:
+    kind: parallel_jaw
+    route_key: left
+    joint_name: left_gripper
+    min_opening_m: 0.0
+    max_opening_m: 0.105
+    max_effort_n: 20.0
+
+  # --- 可选示例 1：使用无后缀 Dora 扁平端口的单夹爪工位配置 ---
+  # 注意：同一份配置中最多只能有一个执行器使用空字符串 `route_key: ""`。
+  # gripper:
+  #   kind: parallel_jaw
+  #   route_key: ""
+  #   joint_name: gripper
+  #   min_opening_m: 0.0
+  #   max_opening_m: 0.08
+  #   max_effort_n: 10.0
+
+  # --- 可选示例 2：多指灵巧手配置（自动暴露预留的 set_posture / set_joints 操作描述）---
+  # 对于 dexterous_hand 类型，开口与夹持力上下限字段均为可选项。
+  # right_hand:
+  #   kind: dexterous_hand
+  #   route_key: hand
+  #   joint_name: right_hand_thumb
