@@ -10,6 +10,37 @@ operation 槽位，待后续灵巧手驱动接入后启用。
 单个节点即可统一管理 `right_gripper`、`left_gripper` 或任意异构夹爪组合（例如 `0.105 m` 与
 `0.08 m` 并存）及未来灵巧手，避免不同物理行程在共享 Gateway schema 中冲突。
 
+## 节点接口与接线
+
+按目标末端执行器路由 Tool 请求。平行夹爪的开度目标会发给对应控制器，灵巧手的预留操作会拒绝执行。
+
+| 运行入口 | 输入 | 输出 | 常见上游类型 | 常见下游类型 |
+| --- | --- | --- | --- | --- |
+| `effector-action-policy` | `tick`, `tool_in`, `joint_state`, `gripper_feedback[/<route>]`, `gripper_result[/<route>]` | `tool_out`, `gripper_goal[/<route>]`, `gripper_cancel[/<route>]` | Gateway / 控制器 / 机器人 | Gateway / 控制器 |
+
+命令定义 · [pyproject.toml](pyproject.toml) (`effector-action-policy`)
+
+端口定义 · [config.py](src/effector_action_policy_node/config.py) · [endpoint.py](src/effector_action_policy_node/endpoint.py) · [runner.py](src/effector_action_policy_node/runner.py)
+
+### Endpoint 注册与 Tool 映射
+
+提供节点通过 `tool_out` 通告描述符，从 `tool_in` 接收 Gateway 消息。对外 Tool ID 由部署 profile 的 `tools.specs` 配置。
+
+| Endpoint | Operation | 语义 | 功能 |
+| --- | --- | --- | --- |
+| `effector.controller` | `describe` | Query | 列出已配置的末端执行器及能力。 |
+| `effector.controller` | `set_opening` | Action | 通过控制器设置平行夹爪开度。 |
+| `effector.controller` | `set_posture` | Action | 配置灵巧手时声明的预留操作。 |
+| `effector.controller` | `set_joints` | Action | 配置灵巧手时声明的预留操作。 |
+
+描述符与注册实现 · [endpoint.py](src/effector_action_policy_node/endpoint.py) · [endpoint_lease.py](src/effector_action_policy_node/endpoint_lease.py) · [runner.py](src/effector_action_policy_node/runner.py)
+
+### 版本适用范围
+
+| 分支 | 运行环境 | 对应版本源码 |
+| --- | --- | --- |
+| `master` | Forge 2.x | [pyproject.toml](pyproject.toml) · [接口实现](src/effector_action_policy_node/endpoint.py) |
+
 ## Node、Endpoint 与 Tool API
 
 | 项目 | 当前实现 |

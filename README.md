@@ -12,6 +12,37 @@ One Node manages `right_gripper`, `left_gripper`, or any heterogeneous combinati
 jaws (for example `0.105 m` alongside `0.08 m`) and hands without conflicting bounds in a
 shared Gateway schema.
 
+## Node interfaces and wiring
+
+Route Tool calls to the selected end effector. A parallel jaw receives opening goals through its controller. The configured hand operations are reserved and reject execution.
+
+| Entry point | Inputs | Outputs | Typical upstream | Typical downstream |
+| --- | --- | --- | --- | --- |
+| `effector-action-policy` | `tick`, `tool_in`, `joint_state`, `gripper_feedback[/<route>]`, `gripper_result[/<route>]` | `tool_out`, `gripper_goal[/<route>]`, `gripper_cancel[/<route>]` | gateway / controller / robot | gateway / controller |
+
+Declared commands · [pyproject.toml](pyproject.toml) (`effector-action-policy`)
+
+Port definitions · [config.py](src/effector_action_policy_node/config.py) · [endpoint.py](src/effector_action_policy_node/endpoint.py) · [runner.py](src/effector_action_policy_node/runner.py)
+
+### Endpoints and Tool bindings
+
+The provider announces its descriptor over `tool_out` and receives Gateway messages on `tool_in`. Public Tool IDs come from `tools.specs` in the deployment profile.
+
+| Endpoint | Operation | Semantics | What it does |
+| --- | --- | --- | --- |
+| `effector.controller` | `describe` | Query | List configured end effectors and their capabilities. |
+| `effector.controller` | `set_opening` | Action | Set the parallel-jaw opening through its controller. |
+| `effector.controller` | `set_posture` | Action | Reserved for a configured dexterous hand. |
+| `effector.controller` | `set_joints` | Action | Reserved for a configured dexterous hand. |
+
+Descriptor and registration · [endpoint.py](src/effector_action_policy_node/endpoint.py) · [endpoint_lease.py](src/effector_action_policy_node/endpoint_lease.py) · [runner.py](src/effector_action_policy_node/runner.py)
+
+### Version lines
+
+| Branch | Runtime family | Source for this line |
+| --- | --- | --- |
+| `master` | Forge 2.x | [pyproject.toml](pyproject.toml) · [interface](src/effector_action_policy_node/endpoint.py) |
+
 ## Node, Endpoint and Tool API
 
 | Item | Current implementation |
